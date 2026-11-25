@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
-import { request } from "../api/client.js";
-import { parseEnvFile, parseResources, parseRunAfter, parseStringList, parseVolumeShorthand } from "../lib/parse.js";
+import { ApiError, request } from "../api/client.js";
+import { parseEnvFile, parsePositiveInt, parseResources, parseRunAfter, parseStringList, parseVolumeShorthand } from "../lib/parse.js";
 
 interface Job {
   id: string;
@@ -90,6 +90,146 @@ export async function jobStatus(jobIdOrName: string, options: { watch?: boolean 
 export async function jobCancel(jobIdOrName: string): Promise<void> {
   await request(`jobs/${jobIdOrName}/cancel`, { method: "POST" });
   console.log(`Cancellation requested for ${jobIdOrName}.`);
+}
+
+// --- Change 108 C1/C2: job logs + metrics observability ----------------------
+
+interface LogEntry {
+  seq: number;
+  bytes: number;
+  content: string;
+}
+
+/** GET /1/jobs/{id_or_name}/logs response (api joblogs.LogPage). */
+interface LogPage {
+  jobId: string;
+  objects: LogEntry[];
+  lastSeq: number;
+}
+
+interface MetricPoint {
+  ts: string;
+  cpuPercent: number;
+  memBytes: number;
+}
+
+const JOB_TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled"]);
+
+/** Change 108 C1: the fluent-bit platform output frames each container line
+ * as `{"date":<unix>,"log":"<docker-json line>","job_id":"…"}` (the log
+ * value itself being `{"log":"…","stream":"…","time":"RFC3339"}` —
+ * Docker_Mode On). Normalize to plain `HH:MM:SS message` lines — the
+ * two-layer unwrap mirrors the dashboard's normalizeLogContent; anything
+ * unparseable (plain stdout lines) passes through unchanged. */
+export function normalizeLogContent(content: string): string {
+  return content
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return line;
+      try {
+        const outer = JSON.parse(line) as { date?: number; log?: unknown };
+        if (typeof outer.log !== "string") return line.endsWith("\n") ? line : `${line}\n`;
+        let message = outer.log;
+        let ts: number | string | undefined = outer.date;
+        try {
+          const inner = JSON.parse(outer.log) as { log?: unknown; time?: string };
+          if (typeof inner.log === "string") {
+            message = inner.log;
+            if (inner.time) ts = inner.time;
+          }
+        } catch {
+          // outer.log was already the plain message.
+        }
+        const stamp =
+          typeof ts === "number"
+            ? new Date(ts * 1000).toISOString().slice(11, 19)
+            : typeof ts === "string" && ts.length >= 19
+              ? ts.slice(11, 19)
+              : "";
+        const prefix = stamp === "" ? "" : `${stamp} `;
+        return message.endsWith("\n") ? `${prefix}${message}` : `${prefix}${message}\n`;
+      } catch {
+        return line.endsWith("\n") ? line : `${line}\n`;
+      }
+    })
+    .join("");
+}
+
+export async function jobLogs(
+  jobIdOrName: string,
+  options: { follow?: boolean; fromSeq?: string; limit?: string; json?: boolean } = {},
+): Promise<void> {
+  const fromSeq = parsePositiveInt(options.fromSeq, "--from-seq", 1);
+  const limit = parsePositiveInt(options.limit, "--limit", 20);
+
+  // The API pages seq-ascending objects with fromSeq <= seq; lastSeq is the
+  // highest seq returned (0 when the cursor is past every batch), so the
+  // follow cursor resumes at lastSeq + 1.
+  let cursor = fromSeq;
+  for (;;) {
+    let page: LogPage | null = null;
+    try {
+      page = (await request(`jobs/${jobIdOrName}/logs?fromSeq=${cursor}&limit=${limit}`)) as LogPage;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 503) {
+        console.error("Log streaming is not configured.");
+        process.exitCode = 1;
+        return;
+      }
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+      // 404 = no logs ingested yet: a one-shot empty state, or (with
+      // --follow) keep waiting for the first batch.
+      if (!options.follow) {
+        console.log("No logs yet.");
+        return;
+      }
+    }
+    if (page !== null && page.objects.length > 0) {
+      if (options.json) {
+        console.log(JSON.stringify(page.objects, null, 2));
+      } else {
+        for (const entry of page.objects) {
+          process.stdout.write(normalizeLogContent(entry.content));
+        }
+      }
+      cursor = page.lastSeq + 1;
+    }
+    if (!options.follow) return;
+    // Auto-stop once the job reaches a terminal state (same endpoint as
+    // `solti job status`); Ctrl-C still interrupts the tail.
+    const job = (await request(`jobs/${jobIdOrName}`)) as { status?: string };
+    if (job.status !== undefined && JOB_TERMINAL_STATES.has(job.status)) return;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+}
+
+export async function jobMetrics(
+  jobIdOrName: string,
+  options: { json?: boolean } = {},
+): Promise<void> {
+  let data: { jobId: string; points: MetricPoint[] };
+  try {
+    data = (await request(`jobs/${jobIdOrName}/metrics`)) as { jobId: string; points: MetricPoint[] };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      console.log("No metrics collected.");
+      return;
+    }
+    throw error;
+  }
+  if (options.json) {
+    console.log(JSON.stringify(data, null, 2));
+    return;
+  }
+  if (data.points.length === 0) {
+    console.log("No metrics collected.");
+    return;
+  }
+  console.log("TIMESTAMP | CPU % | MEM (MB)");
+  for (const point of data.points) {
+    const memMb = (point.memBytes / 1048576).toFixed(1);
+    console.log(`${point.ts} | ${point.cpuPercent.toFixed(1)} | ${memMb}`);
+  }
 }
 
 export async function jobRun(options: {

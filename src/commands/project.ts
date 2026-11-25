@@ -5,6 +5,9 @@ interface ProjectSummary {
   id: string;
   displayName?: string;
   organizationId: string;
+  /** Change 108 C3: routingMode ('byoc' | 'serverless') is carried by the
+   * project response since change 107 B2/B3. */
+  routingMode?: string;
 }
 
 async function listAllProjects(): Promise<ProjectSummary[]> {
@@ -53,10 +56,23 @@ function printProjects(projects: ProjectSummary[]): void {
   }
 }
 
+/** Change 108 C3: the API accepts 'byoc' | 'serverless' (account service
+ * RoutingModeByoc/RoutingModeServerless); creation defaults to serverless.
+ * Values are sent lowercase as-is; anything else fails fast here with a
+ * clear error instead of a 422 from the API. */
+function resolveRoutingMode(value: string | undefined): string {
+  const mode = value ?? "serverless";
+  if (mode !== "byoc" && mode !== "serverless") {
+    throw new Error(`Invalid routing mode '${mode}' — expected byoc | serverless`);
+  }
+  return mode;
+}
+
 export async function projectCreate(
   name: string,
-  options: { org: string },
+  options: { org: string; routingMode?: string },
 ): Promise<void> {
+  const routingMode = resolveRoutingMode(options.routingMode);
   const { organizations } = (await request("organizations", { global: true })) as {
     organizations: Array<{ id: string; displayName?: string }>;
   };
@@ -71,9 +87,25 @@ export async function projectCreate(
   const project = (await request(`organizations/${org.id}/projects`, {
     method: "POST",
     global: true,
-    body: { name },
+    body: { name, routingMode },
   })) as ProjectSummary;
   console.log(`Project created: ${project.displayName} (${project.id})`);
+  console.log(`Routing mode: ${project.routingMode ?? routingMode}`);
+}
+
+/** Change 108 C3: PATCH /1/projects/{id} (project admin; OAuth user token) —
+ * mutable routing mode, taking effect on the next submitted job. */
+export async function projectUpdate(
+  projectId: string,
+  options: { routingMode: string },
+): Promise<void> {
+  const routingMode = resolveRoutingMode(options.routingMode);
+  const project = (await request(`projects/${projectId}`, {
+    method: "PATCH",
+    global: true,
+    body: { routingMode },
+  })) as ProjectSummary;
+  console.log(`Routing mode set to ${project.routingMode ?? routingMode}.`);
 }
 
 export async function projectShow(projectId: string): Promise<void> {
@@ -81,6 +113,7 @@ export async function projectShow(projectId: string): Promise<void> {
   console.log(`Project:         ${project.displayName ?? "(unnamed)"}`);
   console.log(`ID:              ${project.id}`);
   console.log(`Organization ID: ${project.organizationId}`);
+  console.log(`Routing mode:    ${project.routingMode ?? "—"}`);
 }
 
 export async function projectUse(projectId: string): Promise<void> {

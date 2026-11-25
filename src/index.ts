@@ -192,8 +192,17 @@ projectCommand
 	.command("create <name>")
 	.description("Create a project in an organization")
 	.requiredOption("--org <org_id_or_name>", "target organization")
-	.action(async (name: string, options: { org: string }) => {
+	.option("--routing-mode <mode>", "compute routing mode (byoc | serverless; default serverless)")
+	.action(async (name: string, options: { org: string; routingMode?: string }) => {
 		await project.projectCreate(name, options).catch(fail);
+	});
+
+projectCommand
+	.command("update <project_id>")
+	.description("Update project settings (project admin only)")
+	.requiredOption("--routing-mode <mode>", "compute routing mode (byoc | serverless)")
+	.action(async (projectId: string, options: { routingMode: string }) => {
+		await project.projectUpdate(projectId, options).catch(fail);
 	});
 
 projectCommand
@@ -284,6 +293,25 @@ jobCommand
 	.description("Cancel a workload")
 	.action(async (jobIdOrName: string) => {
 		await job.jobCancel(jobIdOrName).catch(fail);
+	});
+
+jobCommand
+	.command("logs <job_id_or_name>")
+	.description("Print a workload's logs (fluent-bit/docker-json envelopes are normalized to plain lines)")
+	.option("--follow", "poll every 3 s for new lines until the job reaches a terminal state (Ctrl-C to stop)")
+	.option("--from-seq <n>", "first log sequence number to fetch (default 1)")
+	.option("--limit <n>", "maximum log objects per page (default 20)")
+	.option("--json", "print the raw log objects as JSON")
+	.action(async (jobIdOrName: string, options: { follow?: boolean; fromSeq?: string; limit?: string; json?: boolean }) => {
+		await job.jobLogs(jobIdOrName, options).catch(fail);
+	});
+
+jobCommand
+	.command("metrics <job_id_or_name>")
+	.description("Show a workload's CPU/memory usage series")
+	.option("--json", "print the raw metrics response as JSON")
+	.action(async (jobIdOrName: string, options: { json?: boolean }) => {
+		await job.jobMetrics(jobIdOrName, options).catch(fail);
 	});
 
 // --- workflow ---------------------------------------------------------------

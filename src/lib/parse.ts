@@ -16,6 +16,18 @@ export function parseStringList(values: string[] | string | undefined): string[]
     .filter((value) => value !== "");
 }
 
+/** Change 108 C1: pagination flags (`--from-seq`, `--limit`) arrive as
+ * commander strings. A missing/empty value falls back to `fallback`;
+ * anything non-numeric or <1 throws a flag-named error. */
+export function parsePositiveInt(value: string | undefined, flag: string, fallback: number): number {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`Invalid ${flag} '${value}' — expected a positive integer`);
+  }
+  return parsed;
+}
+
 /** Parses `.env`-style content: KEY=VALUE lines; blank lines and `#`
  * comments are ignored; whitespace is trimmed; matching surrounding quotes
  * are stripped from values. */
