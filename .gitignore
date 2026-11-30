@@ -1,3 +1,7 @@
 node_modules/
 dist/
 solti_cli/vendor/
+
+# build artifacts (committed by accident; every release re-attached them as stale assets)
+solti-darwin-*
+*.tar.gz
