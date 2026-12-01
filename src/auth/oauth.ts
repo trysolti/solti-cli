@@ -18,8 +18,7 @@
  * — the previous dev default made plain `solti account login` unusable
  * against the default API (Change 048). Dev-issuer sign-in remains available
  * via SOLTI_AUTHORIZER_ISSUER / SOLTI_AUTHORIZER_CLIENT_ID (the pre-migration
- * SOLTI_LOGTO_ISSUER / SOLTI_LOGTO_CLIENT_ID names are still honored as
- * deprecated fallbacks so existing env profiles survive the migration).
+ * SOLTI_LOGTO_* names are not honored — those env names died with v0.3.2).
  * Whichever environment a login used is persisted per account
  * (AuthStore.issuer/client_id) so token refresh and logout hit the same
  * Authorizer instance.
@@ -41,13 +40,9 @@ import {
 } from "../config/store.js";
 
 export const CLIENT_ID =
-  process.env.SOLTI_AUTHORIZER_CLIENT_ID ??
-  process.env.SOLTI_LOGTO_CLIENT_ID ??
-  "113215f1a2a2beeed9f5c6279e3537a2";
+  process.env.SOLTI_AUTHORIZER_CLIENT_ID ?? "113215f1a2a2beeed9f5c6279e3537a2";
 export const ISSUER =
-  process.env.SOLTI_AUTHORIZER_ISSUER ??
-  process.env.SOLTI_LOGTO_ISSUER ??
-  "https://id.solti.run";
+  process.env.SOLTI_AUTHORIZER_ISSUER ?? "https://id.solti.run";
 export const SCOPES = "openid offline_access email profile";
 
 /** Manual endpoint fallback for issuers whose OIDC discovery is unavailable
