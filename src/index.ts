@@ -10,6 +10,7 @@ import * as organization from "./commands/organization.js";
 import * as profile from "./commands/profile.js";
 import * as project from "./commands/project.js";
 import * as resource from "./commands/resource.js";
+import * as resources from "./commands/resources.js";
 import * as workflow from "./commands/workflow.js";
 
 const program = new Command();
@@ -238,6 +239,104 @@ program
 	.description("List discovered resources")
 	.action(async (options: { type?: string; connection?: string }) => {
 		await resource.resourceList(options).catch(fail);
+	});
+
+// --- resources (first-party, change 123 WS4) --------------------------------
+
+// Solti-provisioned storages (R2-backed, surface as type 'r2' connections)
+// and registries (type 'solti_registry'). Delete revokes access; token
+// reveal/rotate manage the provisioned access credential.
+const resourcesCommand = program
+	.command("resources")
+	.description("Manage first-party (Solti-provisioned) storages and registries");
+
+const storageCommand = resourcesCommand
+	.command("storage")
+	.description("Manage Solti-provisioned R2 storages (usable via --volume like any r2 connection)");
+
+storageCommand
+	.command("create")
+	.description("Create a first-party storage (name + optional quota note)")
+	.requiredOption("--name <name>", "storage (connection) name")
+	.option("--quota-note <note>", "optional quota note")
+	.action(async (options: { name: string; quotaNote?: string }) => {
+		await resources.firstPartyCreate("storage", options).catch(fail);
+	});
+
+storageCommand
+	.command("list")
+	.description("List first-party storages")
+	.action(async () => {
+		await resources.firstPartyList("storage").catch(fail);
+	});
+
+storageCommand
+	.command("delete <name>")
+	.description("Delete a first-party storage (revokes its access token)")
+	.action(async (name: string) => {
+		await resources.firstPartyDelete("storage", name).catch(fail);
+	});
+
+const storageTokenCommand = storageCommand
+	.command("token")
+	.description("Manage a first-party storage's access token");
+
+storageTokenCommand
+	.command("reveal <name>")
+	.description("Reveal the storage's access token")
+	.action(async (name: string) => {
+		await resources.firstPartyToken("storage", "reveal", name).catch(fail);
+	});
+
+storageTokenCommand
+	.command("rotate <name>")
+	.description("Rotate the storage's access token (the previous token is revoked)")
+	.action(async (name: string) => {
+		await resources.firstPartyToken("storage", "rotate", name).catch(fail);
+	});
+
+const registryCommand = resourcesCommand
+	.command("registry")
+	.description("Manage Solti-provisioned container registries (registry.solti.run)");
+
+registryCommand
+	.command("create")
+	.description("Create a first-party registry (the repo namespace is provisioned automatically)")
+	.requiredOption("--name <name>", "registry (connection) name")
+	.action(async (options: { name: string }) => {
+		await resources.firstPartyCreate("registry", options).catch(fail);
+	});
+
+registryCommand
+	.command("list")
+	.description("List first-party registries")
+	.action(async () => {
+		await resources.firstPartyList("registry").catch(fail);
+	});
+
+registryCommand
+	.command("delete <name>")
+	.description("Delete a first-party registry (revokes its access token)")
+	.action(async (name: string) => {
+		await resources.firstPartyDelete("registry", name).catch(fail);
+	});
+
+const registryTokenCommand = registryCommand
+	.command("token")
+	.description("Manage a first-party registry's access token");
+
+registryTokenCommand
+	.command("reveal <name>")
+	.description("Reveal the registry's token (password for docker login registry.solti.run)")
+	.action(async (name: string) => {
+		await resources.firstPartyToken("registry", "reveal", name).catch(fail);
+	});
+
+registryTokenCommand
+	.command("rotate <name>")
+	.description("Rotate the registry's token (the previous token is revoked)")
+	.action(async (name: string) => {
+		await resources.firstPartyToken("registry", "rotate", name).catch(fail);
 	});
 
 // --- job --------------------------------------------------------------------
