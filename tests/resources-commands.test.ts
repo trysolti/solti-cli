@@ -6,7 +6,8 @@
  * create POSTs { provider: "solti", name, quota_note? } to
  * /1/resources/storages | /1/resources/registries (quota_note only on the
  * storage kind and only when provided); delete sends DELETE
- * /1/resources/{kind}/{name} (= revoke, WS3); token reveal/rotate POST to
+ * /1/resources/{kind}/{name} (= revoke, WS3); token reveal is GET
+ * /1/resources/{kind}/{name}/token and rotate POSTs .../token/rotate (OpenAPI 0.5.2).
  * /1/resources/{kind}/{name}/token/{reveal|rotate} and print the token
  * (lenient response keys, like `key create`); list reads the existing
  * connections list and keeps only first-party rows (provider === 'solti',
@@ -205,8 +206,14 @@ describe("first-party delete revokes", () => {
 // --- token reveal / rotate ----------------------------------------------------
 
 describe("first-party token reveal/rotate", () => {
-	test("reveal POSTs to the token reveal endpoint and prints the token", async () => {
-		nextResponse = { token: "tok-123" };
+	test("reveal GETs the token endpoint and prints the S3 credential pair", async () => {
+		nextResponse = {
+			name: "my-storage",
+			bucket: "solti-storage",
+			prefix: "proj/my-storage",
+			endpoint: "https://account.r2.cloudflarestorage.com",
+			token: { access_key_id: "akid-1", secret_access_key: "sak-1", session_token: "st-1" },
+		};
 		const { lines, restore } = captureLog();
 		try {
 			await firstPartyToken("storage", "reveal", "my-storage");
@@ -214,11 +221,15 @@ describe("first-party token reveal/rotate", () => {
 			restore();
 		}
 		expect(captured).toHaveLength(1);
-		expect(captured[0]?.method).toBe("POST");
+		expect(captured[0]?.method).toBe("GET");
 		expect(new URL(captured[0]!.url).pathname).toBe(
-			"/1/resources/storages/my-storage/token/reveal",
+			"/1/resources/storages/my-storage/token",
 		);
-		expect(lines.join("\n")).toContain("tok-123");
+		const output = lines.join("\n");
+		expect(output).toContain("akid-1");
+		expect(output).toContain("sak-1");
+		expect(output).toContain("st-1");
+		expect(output).toContain("proj/my-storage");
 	});
 
 	test("rotate POSTs to the token rotate endpoint and notes the revocation", async () => {
@@ -237,7 +248,13 @@ describe("first-party token reveal/rotate", () => {
 	});
 
 	test("registry reveal prints a docker login hint with the response host", async () => {
-		nextResponse = { token: "tok-reg", registry_host: "registry.solti.run" };
+		nextResponse = {
+			name: "my-reg",
+			registry_host: "registry.solti.run",
+			namespace: "proj-123",
+			username: "solti",
+			token: "sk_live_reg",
+		};
 		const { lines, restore } = captureLog();
 		try {
 			await firstPartyToken("registry", "reveal", "my-reg");
@@ -247,20 +264,16 @@ describe("first-party token reveal/rotate", () => {
 		expect(lines.join("\n")).toContain("docker login registry.solti.run");
 	});
 
-	test("lenient token keys (secret_access_key) are accepted", async () => {
-		nextResponse = { secret_access_key: "sk-tok" };
-		const { lines, restore } = captureLog();
-		try {
-			await firstPartyToken("storage", "reveal", "my-storage");
-		} finally {
-			restore();
-		}
-		expect(lines.join("\n")).toContain("sk-tok");
-	});
-
 	test("a token-less response fails with exitCode 1 (never prints a blank secret)", async () => {
 		nextResponse = { detail: "nope" };
 		await firstPartyToken("storage", "reveal", "my-storage");
+		expect(process.exitCode).toBe(1);
+	});
+
+	test("a registry token-less response fails with exitCode 1", async () => {
+		nextResponse = { detail: "nope" };
+		process.exitCode = 0;
+		await firstPartyToken("registry", "reveal", "my-reg");
 		expect(process.exitCode).toBe(1);
 	});
 });

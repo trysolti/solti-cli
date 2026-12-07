@@ -9,21 +9,18 @@ import { request } from "../api/client.js";
  * `--volume <bucket>:<mountPath>` / `connection=<name>` keep working
  * unchanged (plan.md §4 WS4).
  *
- * API contract (plan.md §4 WS4; the sibling solti-api-go implementation
- * lands in parallel — the build is validated against this documented
- * contract, not against a live API):
+ * API contract (solti-docs/api/openapi.json 0.5.2; landed in solti-api-go
+ * `internal/controlapi/server.go` / `firstparty.go`):
  *   POST   /1/resources/storages | /1/resources/registries   { provider: "solti", name, ... }
  *          → returns a connection object (type 'r2' resp. 'solti_registry')
  *   DELETE /1/resources/{storages|registries}/{name}         = revoke (WS3)
- *   POST   /1/resources/{storages|registries}/{name}/token/{reveal|rotate}
- *          → { token } (the access credential handed to the user)
+ *   GET    /1/resources/{storages|registries}/{name}/token          — reveal (admin role)
+ *   POST   /1/resources/{storages|registries}/{name}/token/rotate   — rotate (admin role)
  *
- * ASSUMED (spec leaves the sub-path spellings open): DELETE and the token
- * reveal/rotate endpoints sit under the same /1/resources/{kind} prefix as
- * the documented POSTs, addressed by connection name; reveal is a POST (it
- * may mint/audit a copy of the sealed token, so it is not a plain read).
- * If the API landing deviates, adjust ROUTES below — the rest of the file
- * only reads it.
+ * Reveal/rotate response shapes (OpenAPI FirstPartyStorageToken /
+ * FirstPartyRegistryToken):
+ *   storage  { name, bucket, prefix, endpoint, token: { access_key_id, secret_access_key[, session_token] } }
+ *   registry { name, registry_host, namespace, username, token }  — token is the docker-login password (an sk_ key)
  */
 
 /** Connections-list rows are the first-party source of truth: first-party
@@ -72,13 +69,8 @@ function unwrapConnection(payload: unknown): ConnectionRow {
 	return (payload ?? {}) as ConnectionRow;
 }
 
-function pickToken(payload: unknown): string | undefined {
-	const body = (payload ?? {}) as Record<string, unknown>;
-	for (const key of ["token", "access_token_secret", "secret_access_key", "value"]) {
-		const value = body[key];
-		if (typeof value === "string" && value !== "") return value;
-	}
-	return undefined;
+function asString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 export async function firstPartyCreate(
@@ -144,27 +136,55 @@ export async function firstPartyToken(
 	action: "reveal" | "rotate",
 	name: string,
 ): Promise<void> {
-	const { route, label } = ROUTES[kind];
+	const { route } = ROUTES[kind];
+	// Reveal is a plain authenticated read (GET); rotate mints a replacement
+	// credential and revokes the previous one (POST). Both are admin-only
+	// server-side.
 	const payload = (await request(
-		`resources/${route}/${name}/token/${action}`,
-		{ method: "POST" },
+		action === "reveal"
+			? `resources/${route}/${name}/token`
+			: `resources/${route}/${name}/token/rotate`,
+		{ method: action === "reveal" ? "GET" : "POST" },
 	)) as Record<string, unknown>;
-	const token = pickToken(payload);
-	if (token === undefined) {
-		console.error(`The API response carried no token for ${name} ${action}.`);
-		process.exitCode = 1;
-		return;
-	}
-	const host =
-		typeof payload.registry_host === "string" && payload.registry_host !== ""
-			? payload.registry_host
-			: undefined;
+
 	if (kind === "registry") {
-		console.log(`Registry token for ${name} (docker login ${host ?? "registry.solti.run"}):`);
+		const token = asString(payload.token);
+		if (token === undefined) {
+			console.error(`The API response carried no token for ${name} ${action}.`);
+			process.exitCode = 1;
+			return;
+		}
+		const host = asString(payload.registry_host) ?? "registry.solti.run";
+		console.log(`Registry token for ${name} (docker login ${host}):`);
+		const username = asString(payload.username);
+		if (username !== undefined) console.log(`  username: ${username}`);
+		const namespace = asString(payload.namespace);
+		if (namespace !== undefined) console.log(`  namespace: ${namespace}`);
+		console.log(`\n${token}\n`);
 	} else {
+		// Storage tokens are the S3 credential pair (session_token rides
+		// along for scoped-temporary R2 credentials when the API minted one).
+		const pair = (payload.token ?? {}) as Record<string, unknown>;
+		const accessKeyId = asString(pair.access_key_id);
+		const secretAccessKey = asString(pair.secret_access_key);
+		if (accessKeyId === undefined || secretAccessKey === undefined) {
+			console.error(`The API response carried no S3 credential pair for ${name} ${action}.`);
+			process.exitCode = 1;
+			return;
+		}
 		console.log(`Storage token for ${name}:`);
+		const endpoint = asString(payload.endpoint);
+		if (endpoint !== undefined) console.log(`  endpoint: ${endpoint}`);
+		const bucket = asString(payload.bucket);
+		if (bucket !== undefined) console.log(`  bucket: ${bucket}`);
+		const prefix = asString(payload.prefix);
+		if (prefix !== undefined) console.log(`  prefix: ${prefix}`);
+		console.log(`  access_key_id: ${accessKeyId}`);
+		console.log(`  secret_access_key: ${secretAccessKey}`);
+		const sessionToken = asString(pair.session_token);
+		if (sessionToken !== undefined) console.log(`  session_token: ${sessionToken}`);
+		console.log("");
 	}
-	console.log(`\n${token}\n`);
 	if (action === "rotate") {
 		console.log("(the previous token is revoked)");
 	} else {

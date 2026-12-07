@@ -1,6 +1,6 @@
 [project]
 name = "solti-cli"
-version = "0.3.2"
+version = "0.3.3"
 description = "Solti Platform CLI — schedule and run asynchronous workloads without managing infrastructure."
 readme = "README.md"
 license = "MIT"
