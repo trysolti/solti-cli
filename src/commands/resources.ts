@@ -1,4 +1,4 @@
-import { request } from "../api/client.js";
+import { ApiError, request } from "../api/client.js";
 
 /**
  * Change 123 WS4 — first-party (Solti-provisioned) storages and registries.
@@ -189,5 +189,224 @@ export async function firstPartyToken(
 		console.log("(the previous token is revoked)");
 	} else {
 		console.log("(keep it secret — treat it like a password)");
+	}
+}
+
+// --- Change 133 WS4 — read-only browsing of first-party storage/registry -----
+//
+// New solti-api endpoints (deployed separately, plan WS4 follow-up):
+//   GET /1/resources/storages/{name}/objects?prefix=&cursor=&limit=
+//   GET /1/resources/registries/{name}/repositories?cursor=&limit=
+//   GET /1/resources/registries/{name}/tags?repository=&cursor=&limit=
+// Pages share the { <collection>, next_cursor, truncated } envelope; storage
+// pages add common_prefixes (folder rows, rendered before object rows).
+
+interface StorageObjectRow {
+	key?: string;
+	size_bytes?: number;
+	last_modified?: string;
+}
+
+interface StorageObjectsPage {
+	objects?: StorageObjectRow[];
+	common_prefixes?: string[];
+	next_cursor?: string | null;
+	truncated?: boolean;
+}
+
+interface RegistryNamePage {
+	repositories?: string[];
+	tags?: string[];
+	next_cursor?: string | null;
+	truncated?: boolean;
+}
+
+const DEFAULT_PAGE_LIMIT = 100;
+const MAX_PAGE_LIMIT = 1000;
+
+/** `--limit` for the WS4 browse endpoints: default 100, clamped client-side
+ * to 1–1000; non-integer values throw with the flag named (parsePositiveInt
+ * style) while out-of-range integers clamp. */
+function parsePageLimit(value: string | undefined): number {
+	if (value === undefined || value === "") return DEFAULT_PAGE_LIMIT;
+	const parsed = Number(value);
+	if (!Number.isInteger(parsed)) {
+		throw new Error(`Invalid --limit '${value}' — expected a positive integer`);
+	}
+	return Math.min(Math.max(parsed, 1), MAX_PAGE_LIMIT);
+}
+
+/** Byte count → human-readable size (1234 → "1.2 KB"; <1024 stays in B). */
+function formatBytes(sizeBytes: number | undefined): string {
+	if (sizeBytes === undefined || !Number.isFinite(sizeBytes)) return "—";
+	if (sizeBytes < 1024) return `${sizeBytes} B`;
+	const units = ["KB", "MB", "GB", "TB", "PB"];
+	let size = sizeBytes;
+	let unit = -1;
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit += 1;
+	}
+	return `${size.toFixed(1)} ${units[unit]}`;
+}
+
+/** Shared error mapping for the WS4 browse reads: 404 → not-found, 403 →
+ * permissions, 503 → backend-not-configured (each a console.error + exit 1,
+ * like `job logs`' 503 handling); everything else — network failures
+ * included — propagates to the root fail() handler. Returns true when the
+ * error was mapped and handled. */
+function mapFirstPartyBrowseError(
+	error: unknown,
+	kind: FirstPartyKind,
+	name: string,
+): boolean {
+	if (!(error instanceof ApiError)) return false;
+	const Label = kind === "storage" ? "Storage" : "Registry";
+	if (error.status === 404) {
+		console.error(`${Label} ${name} not found.`);
+	} else if (error.status === 403) {
+		console.error(`You do not have permission to access ${kind} ${name}.`);
+	} else if (error.status === 503) {
+		console.error(`${Label} backend is not configured.`);
+	} else {
+		return false;
+	}
+	process.exitCode = 1;
+	return true;
+}
+
+/** Copy-pasteable continuation hint, printed when a page reports
+ * `truncated: true` with a non-null `next_cursor`. */
+function printCursorHint(command: string, nextCursor: string): void {
+	console.log(`More results — continue with \`${command} --cursor ${nextCursor}\``);
+}
+
+export async function storageObjects(
+	name: string,
+	options: { prefix?: string; limit?: string; cursor?: string; json?: boolean } = {},
+): Promise<void> {
+	const query = new URLSearchParams();
+	if (options.prefix !== undefined && options.prefix !== "") {
+		query.set("prefix", options.prefix);
+	}
+	if (options.cursor !== undefined && options.cursor !== "") {
+		query.set("cursor", options.cursor);
+	}
+	query.set("limit", String(parsePageLimit(options.limit)));
+	let page: StorageObjectsPage;
+	try {
+		page = (await request(
+			`resources/storages/${name}/objects?${query}`,
+		)) as StorageObjectsPage;
+	} catch (error) {
+		if (mapFirstPartyBrowseError(error, "storage", name)) return;
+		throw error;
+	}
+	if (options.json) {
+		// --json prints the raw response envelope only (no hint line).
+		console.log(JSON.stringify(page, null, 2));
+		return;
+	}
+	const folders = page.common_prefixes ?? [];
+	const objects = page.objects ?? [];
+	if (folders.length === 0 && objects.length === 0) {
+		console.log(`No objects in storage ${name}.`);
+		return;
+	}
+	for (const folder of folders) console.log(`FOLDER  ${folder}`);
+	for (const object of objects) {
+		console.log(
+			`${object.key ?? "—"}  ${formatBytes(object.size_bytes)}  ${object.last_modified ?? "—"}`,
+		);
+	}
+	if (page.truncated === true && page.next_cursor) {
+		const prefixFlag =
+			options.prefix !== undefined && options.prefix !== ""
+				? ` --prefix ${options.prefix}`
+				: "";
+		printCursorHint(
+			`solti resources storage ls ${name}${prefixFlag}`,
+			page.next_cursor,
+		);
+	}
+}
+
+export async function registryRepositories(
+	name: string,
+	options: { limit?: string; cursor?: string; json?: boolean } = {},
+): Promise<void> {
+	const query = new URLSearchParams();
+	if (options.cursor !== undefined && options.cursor !== "") {
+		query.set("cursor", options.cursor);
+	}
+	query.set("limit", String(parsePageLimit(options.limit)));
+	let page: RegistryNamePage;
+	try {
+		page = (await request(
+			`resources/registries/${name}/repositories?${query}`,
+		)) as RegistryNamePage;
+	} catch (error) {
+		if (mapFirstPartyBrowseError(error, "registry", name)) return;
+		throw error;
+	}
+	if (options.json) {
+		console.log(JSON.stringify(page, null, 2));
+		return;
+	}
+	const repositories = page.repositories ?? [];
+	if (repositories.length === 0) {
+		console.log(`No repositories in registry ${name}.`);
+		return;
+	}
+	for (const repository of repositories) console.log(repository);
+	if (page.truncated === true && page.next_cursor) {
+		printCursorHint(
+			`solti resources registry repositories ${name}`,
+			page.next_cursor,
+		);
+	}
+}
+
+export async function registryTags(
+	name: string,
+	options: { repository?: string; limit?: string; cursor?: string; json?: boolean } = {},
+): Promise<void> {
+	// `--repository` is required (change 133 WS4): commander enforces it at
+	// parse time; this guard gives direct callers the same clear failure.
+	if (options.repository === undefined || options.repository === "") {
+		throw new Error(
+			"--repository is required — pass the repository whose tags to list",
+		);
+	}
+	const query = new URLSearchParams();
+	query.set("repository", options.repository);
+	if (options.cursor !== undefined && options.cursor !== "") {
+		query.set("cursor", options.cursor);
+	}
+	query.set("limit", String(parsePageLimit(options.limit)));
+	let page: RegistryNamePage;
+	try {
+		page = (await request(
+			`resources/registries/${name}/tags?${query}`,
+		)) as RegistryNamePage;
+	} catch (error) {
+		if (mapFirstPartyBrowseError(error, "registry", name)) return;
+		throw error;
+	}
+	if (options.json) {
+		console.log(JSON.stringify(page, null, 2));
+		return;
+	}
+	const tags = page.tags ?? [];
+	if (tags.length === 0) {
+		console.log(`No tags for ${options.repository} in registry ${name}.`);
+		return;
+	}
+	for (const tag of tags) console.log(tag);
+	if (page.truncated === true && page.next_cursor) {
+		printCursorHint(
+			`solti resources registry tags ${name} --repository ${options.repository}`,
+			page.next_cursor,
+		);
 	}
 }

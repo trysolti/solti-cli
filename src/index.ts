@@ -18,7 +18,7 @@ const program = new Command();
 program
   .name("solti")
   .description("Solti Platform CLI — schedule and run asynchronous workloads without managing infrastructure.")
-  .version("0.3.3")
+  .version("0.4.0")
   .option("--profile <name>", "override the active profile (or set SOLTI_PROFILE)")
   .option("--api-key <key>", "override the API key (or set SOLTI_API_KEY)")
   // Positional options: the root only consumes its options BEFORE the
@@ -338,6 +338,51 @@ registryTokenCommand
 	.action(async (name: string) => {
 		await resources.firstPartyToken("registry", "rotate", name).catch(fail);
 	});
+
+// Browse first-party resource contents (change 133 WS4): read-only listings
+// against /1/resources/{storages|registries}/{name}/... — limit defaults to
+// 100 and is clamped 1–1000 client-side; --cursor resumes a truncated page.
+storageCommand
+	.command("ls <name>")
+	.description("List objects in a first-party storage (folder rows first)")
+	.option("--prefix <prefix>", "list objects under this key prefix")
+	.option("--limit <n>", "maximum objects per page (default 100)")
+	.option("--cursor <token>", "continue from a previous page's next_cursor")
+	.option("--json", "print the raw response envelope as JSON")
+	.action(
+		async (
+			name: string,
+			options: { prefix?: string; limit?: string; cursor?: string; json?: boolean },
+		) => {
+			await resources.storageObjects(name, options).catch(fail);
+		},
+	);
+
+registryCommand
+	.command("repositories <name>")
+	.description("List repositories in a first-party registry")
+	.option("--limit <n>", "maximum repositories per page (default 100)")
+	.option("--cursor <token>", "continue from a previous page's next_cursor")
+	.option("--json", "print the raw response envelope as JSON")
+	.action(async (name: string, options: { limit?: string; cursor?: string; json?: boolean }) => {
+		await resources.registryRepositories(name, options).catch(fail);
+	});
+
+registryCommand
+	.command("tags <name>")
+	.description("List tags of one repository in a first-party registry")
+	.requiredOption("--repository <repo>", "the repository whose tags to list")
+	.option("--limit <n>", "maximum tags per page (default 100)")
+	.option("--cursor <token>", "continue from a previous page's next_cursor")
+	.option("--json", "print the raw response envelope as JSON")
+	.action(
+		async (
+			name: string,
+			options: { repository: string; limit?: string; cursor?: string; json?: boolean },
+		) => {
+			await resources.registryTags(name, options).catch(fail);
+		},
+	);
 
 // --- job --------------------------------------------------------------------
 
