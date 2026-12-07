@@ -2,6 +2,7 @@
 import { Command } from "commander";
 
 import * as account from "./commands/account.js";
+import * as agentSession from "./commands/agent-session.js";
 import * as connection from "./commands/connection.js";
 import * as cronjob from "./commands/cronjob.js";
 import * as job from "./commands/job.js";
@@ -18,7 +19,7 @@ const program = new Command();
 program
   .name("solti")
   .description("Solti Platform CLI — schedule and run asynchronous workloads without managing infrastructure.")
-  .version("0.4.1")
+  .version("0.5.0")
   .option("--profile <name>", "override the active profile (or set SOLTI_PROFILE)")
   .option("--api-key <key>", "override the API key (or set SOLTI_API_KEY)")
   // Positional options: the root only consumes its options BEFORE the
@@ -557,6 +558,90 @@ cronjobCommand
 	.description("Delete a cronjob")
 	.action(async (idOrName: string) => {
 		await cronjob.cronjobDelete(idOrName).catch(fail);
+	});
+
+// --- agent-session ---------------------------------------------------------
+
+// Agent Sessions (change 134, plan §12): long-lived interactive pi sessions on
+// a Solti VM. Writes (create/stop/delete/chat-send) require admin/developer,
+// reads (list/get/logs/metrics/chat-watch) viewer+ — the server enforces the
+// role model; the CLI only documents it.
+const agentSessionCommand = program
+	.command("agent-session")
+	.description("Manage interactive agent sessions (create requires developer+)");
+
+agentSessionCommand
+	.command("create")
+	.description("Open a new agent session (VM boots; attach with `solti agent-session chat`)")
+	.option("--name <name>", "session name (default auto sess-<id8>; unique per project)")
+	.option("--model <model>", "pi model id (default jev/auto via the project's model-provider connection)")
+	.option("--cpu <n>", "CPU cores (default 2)")
+	.option("--memory <spec>", "memory, e.g. 8Gi (default 8Gi)")
+	.option("--volume <name>", "storage connection name to use as the workspace volume (default: the project's auto-managed `agent-sessions` storage)")
+	.option("--json", "print the created session as JSON")
+	.action(async (options: { name?: string; model?: string; cpu?: string; memory?: string; volume?: string; json?: boolean }) => {
+		await agentSession.agentSessionCreate(options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("list")
+	.description("List agent sessions (newest first)")
+	.option("--status <status>", "filter by status (creating | starting | ready | terminating | terminated | failed)")
+	.option("--limit <n>", "maximum number of sessions to return")
+	.option("--offset <n>", "number of sessions to skip")
+	.option("--json", "print sessions as JSON")
+	.action(async (options: { status?: string; limit?: string; offset?: string; json?: boolean }) => {
+		await agentSession.agentSessionList(options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("get <id_or_name>")
+	.description("Show session details, including idle deadline and usage summary")
+	.option("--json", "print the full session as JSON")
+	.action(async (idOrName: string, options: { json?: boolean }) => {
+		await agentSession.agentSessionGet(idOrName, options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("stop <id_or_name>")
+	.description("Gracefully stop a running session (developer+)")
+	.action(async (idOrName: string) => {
+		await agentSession.agentSessionStop(idOrName).catch(fail);
+	});
+
+agentSessionCommand
+	.command("delete <id_or_name>")
+	.description("Delete a terminated session and its session area on the volume")
+	.option("--yes", "skip the confirmation prompt")
+	.action(async (idOrName: string, options: { yes?: boolean }) => {
+		await agentSession.agentSessionDelete(idOrName, options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("logs <id_or_name>")
+	.description("Print the session server's runtime logs")
+	.option("--follow", "poll every 4 s for new lines until the session reaches a terminal state (Ctrl-C to stop)")
+	.option("--from-seq <n>", "first log sequence number to fetch (default 1)")
+	.option("--limit <n>", "maximum log objects per page (default 20)")
+	.option("--json", "print the raw log objects as JSON")
+	.action(async (idOrName: string, options: { follow?: boolean; fromSeq?: string; limit?: string; json?: boolean }) => {
+		await agentSession.agentSessionLogs(idOrName, options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("metrics <id_or_name>")
+	.description("Show the session's CPU/memory usage series")
+	.option("--json", "print the raw metrics response as JSON")
+	.action(async (idOrName: string, options: { json?: boolean }) => {
+		await agentSession.agentSessionMetrics(idOrName, options).catch(fail);
+	});
+
+agentSessionCommand
+	.command("chat <id_or_name>")
+	.description("Attach to a session's chat (streams replies, reads stdin lines as messages; Ctrl-C detaches — it does NOT stop the session; sending requires developer+ role)")
+	.option("--gateway <url>", "session gateway base URL override (default: derived from the API host — api.solti.run → wss://agents.solti.run)")
+	.action(async (idOrName: string, options: { gateway?: string }) => {
+		await agentSession.agentSessionChat(idOrName, options).catch(fail);
 	});
 
 // --- connection -------------------------------------------------------------
