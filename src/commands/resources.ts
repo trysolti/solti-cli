@@ -263,7 +263,15 @@ function mapFirstPartyBrowseError(
 	if (!(error instanceof ApiError)) return false;
 	const Label = kind === "storage" ? "Storage" : "Registry";
 	if (error.status === 404) {
-		console.error(`${Label} ${name} not found.`);
+		// Prefer the API's detail — the tags endpoint distinguishes unknown
+		// repository ("repository not found in this project's registry") from
+		// unknown registry ("Solti-provisioned registry with name … not found");
+		// a generic rewrite would misreport the former (change 133 e2e).
+		const detail =
+			typeof error.payload === "object" && error.payload !== null && "detail" in error.payload
+				? String((error.payload as { detail: unknown }).detail)
+				: undefined;
+		console.error(detail && detail !== "" ? `${detail}.` : `${Label} ${name} not found.`);
 	} else if (error.status === 403) {
 		console.error(`You do not have permission to access ${kind} ${name}.`);
 	} else if (error.status === 503) {

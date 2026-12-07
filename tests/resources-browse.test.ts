@@ -285,9 +285,17 @@ describe("--json prints the raw response envelope only", () => {
 // --- error mapping ---------------------------------------------------------------
 
 describe("browse error mapping", () => {
-	test("404 prints a not-found message with exitCode 1", async () => {
+	test("404 prints the API detail with exitCode 1 (change 133 e2e: repository-vs-registry 404s differ)", async () => {
 		nextStatus = 404;
-		nextResponse = { detail: "nope" };
+		nextResponse = { detail: "repository not found in this project's registry" };
+		const errors = await captureStderr(() => storageObjects("ghost-storage"));
+		expect(errors).toEqual(["repository not found in this project's registry."]);
+		expect(process.exitCode).toBe(1);
+	});
+
+	test("404 without a detail falls back to the generic not-found message", async () => {
+		nextStatus = 404;
+		nextResponse = null;
 		const errors = await captureStderr(() => storageObjects("ghost-storage"));
 		expect(errors).toEqual(["Storage ghost-storage not found."]);
 		expect(process.exitCode).toBe(1);
@@ -309,11 +317,11 @@ describe("browse error mapping", () => {
 		expect(process.exitCode).toBe(1);
 	});
 
-	test("registry 404 maps by kind (Registry … not found)", async () => {
+	test("registry 404 prints the API detail (repository-not-found, not a registry-not-found rewrite)", async () => {
 		nextStatus = 404;
-		nextResponse = { detail: "nope" };
+		nextResponse = { detail: "repository not found in this project's registry" };
 		const errors = await captureStderr(() => registryTags("ghost-reg", { repository: "app" }));
-		expect(errors).toEqual(["Registry ghost-reg not found."]);
+		expect(errors).toEqual(["repository not found in this project's registry."]);
 		expect(process.exitCode).toBe(1);
 	});
 
